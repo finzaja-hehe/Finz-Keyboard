@@ -14,11 +14,9 @@ jobs:
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           include ':app'
           EOF
-
           cat > build.gradle <<'EOF'
           plugins { id 'com.android.application' version '8.7.3' apply false }
           EOF
-
           cat > app/build.gradle <<'EOF'
           plugins { id 'com.android.application' }
           android {
@@ -28,14 +26,14 @@ jobs:
                   applicationId 'com.keyboardku'
                   minSdk 24
                   targetSdk 34
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '2.0'
               }
           }
           EOF
-
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.VIBRATE"/>
             <application android:label="KeyboardKu" android:theme="@android:style/Theme.DeviceDefault">
               <activity android:name=".SettingsActivity" android:exported="true">
                 <intent-filter>
@@ -51,7 +49,6 @@ jobs:
             </application>
           </manifest>
           EOF
-
           cat > app/src/main/res/xml/method.xml <<'EOF'
           <input-method xmlns:android="http://schemas.android.com/apk/res/android"
               android:settingsActivity="com.keyboardku.SettingsActivity"/>
@@ -64,7 +61,10 @@ jobs:
           import android.graphics.*;
           import android.graphics.drawable.*;
           import android.inputmethodservice.InputMethodService;
+          import android.media.AudioManager;
           import android.os.*;
+          import android.text.*;
+          import android.text.style.RelativeSizeSpan;
           import android.view.*;
           import android.view.inputmethod.*;
           import android.widget.*;
@@ -73,8 +73,8 @@ jobs:
 
           public class KeyboardService extends InputMethodService {
               static final String[][] LANGS = {
-                  {"Indonesia / English", "qwertyuiop", "asdfghjkl", "zxcvbnm"},
-                  {"Latin beraksen", "àáâãäåèéêë", "ìíîïòóôõöø", "ùúûüñçßœ"},
+                  {"Indonesia", "qwertyuiop", "asdfghjkl", "zxcvbnm"},
+                  {"Beraksen", "àáâãäåèéêë", "ìíîïòóôõöø", "ùúûüñçßœ"},
                   {"Русский", "йцукенгшщзхъ", "фывапролджэ", "ячсмитьбюё"},
                   {"العربية", "ضصثقفغعهخحجد", "شسيبلاتنمكط", "ئءؤرىةوزظذأإ"},
                   {"Ελληνικά", "ςερτυθιοπ", "ασδφγηξκλ", "ζχψωβνμ"},
@@ -87,11 +87,37 @@ jobs:
                   {"@#$_&-+()/", "*\"':;!?%=,", "~`|^{}\\[]"},
                   {"£¥€¢₩₹°©®™", "•√π÷×¶∆§∞", "<>«»←↑↓→≠≈"}
               };
+              static final String[] HINTS = {"%\\|=[]<>{}", "@#$_&-+()", "*\"':;!?"};
+              // nama, latar atas, latar bawah, tombol, tombol fungsi, aksen, huruf
+              static final String[][] THEMES = {
+                  {"Malam", "#141726", "#232842", "#353B61", "#262B48", "#7C6CFF", "#FFFFFF"},
+                  {"Terang", "#ECEFF4", "#D8DEE9", "#FFFFFF", "#C3CBDA", "#3B82F6", "#1F2430"},
+                  {"Laut", "#06283D", "#1363DF", "#1B5A8A", "#0B3D63", "#22D3C5", "#FFFFFF"},
+                  {"Sakura", "#FFE3EC", "#FFB6CE", "#FFFFFF", "#FF9EBD", "#E8467C", "#5A1E35"},
+                  {"Neon", "#050505", "#16002B", "#1C1C2B", "#2A1245", "#FF2BD6", "#3CFFF0"},
+                  {"Senja", "#2B1055", "#D76D77", "#5B3A78", "#44275F", "#FFAF7B", "#FFFFFF"}
+              };
+              static final String[] KAOMOJI = {"(◕‿◕)", "(｡♥‿♥｡)", "(╥﹏╥)", "(≧▽≦)", "¯\\_(ツ)_/¯", "(╯°□°)╯︵ ┻━┻", "ʕ•ᴥ•ʔ", "(づ｡◕‿‿◕｡)づ", "(¬‿¬)", "(ง'̀-'́)ง", "( ˘ ³˘)♥", "(⊙_⊙)", "(*^▽^*)", "(－_－) zzZ", "ヽ(>∀<☆)ノ", "(｡•́︿•̀｡)"};
+              static final String[] FONTS = {"Normal", "Tebal", "Miring", "Skrip", "Gothic", "Mono", "Bulat", "Lebar"};
+              static final int[][] FONT_BASE = {{0, 0}, {0x1D5D4, 0x1D5EE}, {0x1D608, 0x1D622}, {0x1D4D0, 0x1D4EA}, {0x1D56C, 0x1D586}, {0x1D670, 0x1D68A}, {0x24B6, 0x24D0}, {0xFF21, 0xFF41}};
+              static final String[] TABS = {"🕘", "😀", "👋", "🐶", "🍔", "⚽", "🚗", "💡", "🏳"};
+              static final int[][][] CATS = {
+                  {{0x1F600, 0x1F64F}, {0x1F910, 0x1F92F}, {0x1F970, 0x1F97A}},
+                  {{0x1F440, 0x1F487}, {0x1F48B, 0x1F49F}, {0x1F918, 0x1F91F}, {0x1F9B0, 0x1F9DF}},
+                  {{0x1F400, 0x1F43F}, {0x1F980, 0x1F9AE}, {0x1F330, 0x1F344}},
+                  {{0x1F345, 0x1F37F}, {0x1F950, 0x1F96F}},
+                  {{0x1F380, 0x1F3D3}, {0x1F93C, 0x1F94F}},
+                  {{0x1F680, 0x1F6FF}, {0x1F3D4, 0x1F3F0}},
+                  {{0x1F4A1, 0x1F4FF}, {0x1F500, 0x1F53D}}
+              };
+
               private LinearLayout root;
-              private int lang, mode, page;
-              private boolean shift;
-              private List<String> emoji;
+              private int lang, mode, page, font, shift, tab = 1;
+              private long lastShift;
+              private int[] c = new int[6];
+              private boolean photo;
               private SharedPreferences prefs;
+              private final List<String> clips = new ArrayList<>();
               private final Handler handler = new Handler(Looper.getMainLooper());
               private final Runnable repeat = new Runnable() {
                   public void run() {
@@ -100,8 +126,30 @@ jobs:
                   }
               };
 
+              // Foto dipotong pas di tengah dan tidak mengubah tinggi keyboard
+              static class Crop extends Drawable {
+                  private final Bitmap b;
+                  private final Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+                  Crop(Bitmap b) { this.b = b; }
+                  @Override public void draw(Canvas canvas) {
+                      Rect d = getBounds();
+                      float s = Math.max(d.width() / (float) b.getWidth(), d.height() / (float) b.getHeight());
+                      int w = (int) (d.width() / s), h = (int) (d.height() / s);
+                      int x = (b.getWidth() - w) / 2, y = (b.getHeight() - h) / 2;
+                      canvas.drawBitmap(b, new Rect(x, y, x + w, y + h), d, p);
+                      Paint dim = new Paint();
+                      dim.setColor(0x55000000);
+                      canvas.drawRect(d, dim);
+                  }
+                  @Override public void setAlpha(int a) {}
+                  @Override public void setColorFilter(ColorFilter f) {}
+                  @Override public int getOpacity() { return PixelFormat.OPAQUE; }
+              }
+
               @Override public View onCreateInputView() {
                   prefs = getSharedPreferences("kb", MODE_PRIVATE);
+                  ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                  cm.addPrimaryClipChangedListener(this::grabClip);
                   root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
                   render();
@@ -110,65 +158,111 @@ jobs:
               @Override public void onStartInputView(EditorInfo info, boolean restarting) {
                   super.onStartInputView(info, restarting);
                   mode = 0;
+                  grabClip();
                   render();
               }
               @Override public void onFinishInputView(boolean done) {
                   handler.removeCallbacks(repeat);
                   super.onFinishInputView(done);
               }
+              private void grabClip() {
+                  ClipData d = ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).getPrimaryClip();
+                  if (d == null || d.getItemCount() == 0 || d.getItemAt(0).getText() == null) return;
+                  String s = d.getItemAt(0).getText().toString();
+                  clips.remove(s);
+                  clips.add(0, s);
+                  if (clips.size() > 20) clips.remove(20);
+              }
 
               private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
-              private int color(String k, String def) {
-                  try { return Color.parseColor(prefs.getString(k, def)); }
-                  catch (Exception e) { return Color.parseColor(def); }
-              }
-              private List<String[]> languages() {
-                  List<String[]> all = new ArrayList<>(Arrays.asList(LANGS));
-                  String custom = prefs.getString("custom", "").trim();
-                  if (!custom.isEmpty()) all.add(("Buatanku\n" + custom).split("\n"));
-                  return all;
+              private int rowH() { return dp(prefs.getInt("height", 50)); }
+              private void loadTheme() {
+                  int t = prefs.getInt("theme", 0);
+                  String[] v = THEMES[t < THEMES.length ? t : 0];
+                  if (t == THEMES.length) {
+                      String bg = prefs.getString("bg", "#141726"), k = prefs.getString("key", "#353B61");
+                      v = new String[]{"", bg, bg, k, k, "#7C6CFF", prefs.getString("text", "#FFFFFF")};
+                  }
+                  for (int i = 0; i < 6; i++) c[i] = Color.parseColor(v[i + 1]);
               }
               private static List<String> chars(String s) {
                   List<String> out = new ArrayList<>();
-                  s.codePoints().forEach(c -> out.add(new String(Character.toChars(c))));
+                  s.codePoints().forEach(x -> out.add(new String(Character.toChars(x))));
                   return out;
               }
+              private String styled(String s) {
+                  if (font == 0 || s.length() != 1) return s;
+                  char ch = s.charAt(0);
+                  if (ch >= 'A' && ch <= 'Z') return new String(Character.toChars(FONT_BASE[font][0] + ch - 'A'));
+                  if (ch >= 'a' && ch <= 'z') return new String(Character.toChars(FONT_BASE[font][1] + ch - 'a'));
+                  return s;
+              }
+              private void type(String s) {
+                  InputConnection ic = getCurrentInputConnection();
+                  if (ic != null) ic.commitText(s, 1);
+              }
+              private void feedback(View v) {
+                  if (prefs.getBoolean("vibrate", true)) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                  if (prefs.getBoolean("sound", false))
+                      ((AudioManager) getSystemService(AUDIO_SERVICE)).playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD);
+              }
 
-              private LinearLayout row() {
+              private LinearLayout row(int height) {
                   LinearLayout r = new LinearLayout(this);
-                  root.addView(r, new LinearLayout.LayoutParams(-1, dp(prefs.getInt("height", 46))));
+                  root.addView(r, new LinearLayout.LayoutParams(-1, height));
                   return r;
               }
-              private TextView key(LinearLayout r, String label, float weight, View.OnClickListener click) {
+              private Drawable shape(int color) {
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(photo ? (color & 0x00FFFFFF) | 0xB0000000 : color);
+                  d.setCornerRadius(dp(prefs.getInt("radius", 10)));
+                  return d;
+              }
+              // kind: 0 huruf, 1 tombol fungsi, 2 aksen, 3 polos (toolbar)
+              private TextView key(LinearLayout r, CharSequence label, float weight, int kind, Runnable click) {
                   TextView t = new TextView(this);
                   t.setText(label);
                   t.setGravity(Gravity.CENTER);
-                  t.setTextSize(label.length() > 4 ? 13 : 20);
-                  t.setTextColor(color("text", "#FFFFFF"));
-                  GradientDrawable d = new GradientDrawable();
-                  d.setColor(color("key", "#3A3F4B"));
-                  d.setCornerRadius(dp(prefs.getInt("radius", 8)));
-                  t.setBackground(d);
-                  t.setOnClickListener(v -> {
-                      v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                      click.onClick(v);
-                  });
+                  t.setIncludeFontPadding(false);
+                  t.setTextSize(label.length() > 5 ? 13 : 20);
+                  t.setTextColor(c[5]);
+                  StateListDrawable s = new StateListDrawable();
+                  s.addState(new int[]{android.R.attr.state_pressed}, shape(c[4]));
+                  if (kind < 3) s.addState(new int[]{}, shape(kind == 0 ? c[2] : kind == 1 ? c[3] : c[4]));
+                  t.setBackground(s);
+                  if (kind < 3) t.setElevation(dp(2));
+                  t.setOnClickListener(v -> { feedback(v); click.run(); });
                   LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, weight);
-                  p.setMargins(dp(2), dp(3), dp(2), dp(3));
+                  p.setMargins(dp(2), dp(4), dp(2), dp(4));
                   r.addView(t, p);
                   return t;
               }
-              private void type(String s) {
-                  InputConnection c = getCurrentInputConnection();
-                  if (c != null) c.commitText(s, 1);
-              }
               private void deleteKey(LinearLayout r) {
-                  key(r, "⌫", 1.5f, v -> {}).setOnTouchListener((v, e) -> {
-                      if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                  key(r, "⌫", 1.5f, 1, () -> {}).setOnTouchListener((v, e) -> {
+                      int a = e.getAction();
+                      v.setPressed(a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE);
+                      if (a == MotionEvent.ACTION_DOWN) {
+                          feedback(v);
                           sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
                           handler.postDelayed(repeat, 350);
-                      } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
-                          handler.removeCallbacks(repeat);
+                      } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) handler.removeCallbacks(repeat);
+                      return true;
+                  });
+              }
+              // Geser spasi untuk memindahkan kursor
+              private void spaceKey(LinearLayout r, String label) {
+                  float[] x = new float[1];
+                  boolean[] moved = new boolean[1];
+                  key(r, label, 4, 0, () -> {}).setOnTouchListener((v, e) -> {
+                      int a = e.getAction();
+                      if (a == MotionEvent.ACTION_DOWN) { x[0] = e.getX(); moved[0] = false; v.setPressed(true); feedback(v); }
+                      else if (a == MotionEvent.ACTION_MOVE && Math.abs(e.getX() - x[0]) > dp(18)) {
+                          sendDownUpKeyEvents(e.getX() > x[0] ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
+                          x[0] = e.getX();
+                          moved[0] = true;
+                      } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                          v.setPressed(false);
+                          if (a == MotionEvent.ACTION_UP && !moved[0]) type(" ");
                       }
                       return true;
                   });
@@ -180,91 +274,169 @@ jobs:
                       getCurrentInputConnection().performEditorAction(action);
                   else sendKeyChar('\n');
               }
+              private void open(int m) { mode = mode == m ? 0 : m; render(); }
 
               private void render() {
                   handler.removeCallbacks(repeat);
                   root.removeAllViews();
-                  root.setPadding(dp(3), dp(4), dp(3), dp(6));
-                  File photo = new File(getFilesDir(), "bg");
+                  root.setPadding(dp(3), dp(2), dp(3), dp(8));
+                  loadTheme();
+                  File file = new File(getFilesDir(), "bg");
                   BitmapFactory.Options o = new BitmapFactory.Options();
                   o.inSampleSize = 2;
-                  Bitmap b = photo.exists() ? BitmapFactory.decodeFile(photo.getPath(), o) : null;
-                  if (b != null) root.setBackground(new BitmapDrawable(getResources(), b));
-                  else root.setBackgroundColor(color("bg", "#1E2129"));
+                  Bitmap b = file.exists() ? BitmapFactory.decodeFile(file.getPath(), o) : null;
+                  photo = b != null;
+                  root.setBackground(photo ? new Crop(b)
+                          : new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c[0], c[1]}));
 
-                  List<String[]> all = languages();
-                  lang %= all.size();
-                  if (mode == 2) renderEmoji();
-                  else {
-                      LinearLayout nums = row();
-                      for (String n : chars("1234567890")) key(nums, n, 1, v -> type(n));
-                      String[] rows = mode == 1 ? SYMBOLS[page] : all.get(lang);
-                      int first = mode == 1 ? 0 : 1;
-                      for (int i = first; i < rows.length; i++) {
-                          LinearLayout r = row();
-                          boolean last = i == rows.length - 1;
-                          if (last) key(r, mode == 1 ? (page + 1) + "/2" : shift ? "⬆" : "⇧", 1.5f, v -> {
-                              if (mode == 1) page = 1 - page; else shift = !shift;
-                              render();
-                          });
-                          for (String c : chars(rows[i])) {
-                              String s = shift && mode == 0 ? c.toUpperCase() : c;
-                              key(r, s, 1, v -> {
-                                  type(s);
-                                  if (shift) { shift = false; render(); }
-                              });
-                          }
-                          if (last) deleteKey(r);
-                      }
+                  LinearLayout bar = row(dp(44));
+                  String[] icons = {"😀", "ツ", "𝓕", "📋", "🎨"};
+                  int[] modes = {2, 3, 4, 5, 6};
+                  for (int i = 0; i < 5; i++) {
+                      int m = modes[i];
+                      key(bar, icons[i], 1, mode == m ? 2 : 3, () -> open(m));
                   }
-                  LinearLayout r = row();
-                  key(r, mode == 0 ? "?123" : "ABC", 1.5f, v -> { mode = mode == 0 ? 1 : 0; render(); });
-                  key(r, "🌐", 1, v -> { lang++; mode = 0; shift = false; render(); })
-                      .setOnLongClickListener(v -> {
+                  key(bar, "⚙", 1, 3, () -> startActivity(
+                          new Intent(this, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+
+                  List<String[]> all = new ArrayList<>(Arrays.asList(LANGS));
+                  String custom = prefs.getString("custom", "").trim();
+                  if (!custom.isEmpty()) all.add(("Buatanku\n" + custom).split("\n"));
+                  lang %= all.size();
+
+                  if (mode < 2) letters(all.get(lang));
+                  else panel();
+
+                  LinearLayout r = row(rowH());
+                  key(r, mode == 0 ? "?123" : "ABC", 1.5f, 1, () -> { mode = mode == 0 ? 1 : 0; render(); });
+                  if (mode < 2) {
+                      key(r, "🌐", 1, 1, () -> { lang++; mode = 0; shift = 0; render(); }).setOnLongClickListener(v -> {
                           ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
                           return true;
                       });
-                  key(r, "😀", 1, v -> { mode = 2; render(); });
-                  key(r, all.get(lang)[0], 4, v -> type(" "));
-                  if (mode == 2) deleteKey(r);
-                  else {
-                      key(r, ".", 1, v -> type("."));
-                      key(r, "⏎", 1.5f, v -> enter());
+                      key(r, ",", 1, 1, () -> type(","));
+                  }
+                  spaceKey(r, "‹  " + all.get(lang)[0] + "  ›");
+                  if (mode < 2) {
+                      key(r, ".", 1, 1, () -> type("."));
+                      key(r, "⏎", 1.5f, 2, this::enter);
+                  } else deleteKey(r);
+              }
+
+              private void letters(String[] set) {
+                  LinearLayout nums = row(rowH() * 4 / 5);
+                  for (String n : chars("1234567890")) key(nums, n, 1, 0, () -> type(n));
+                  String[] rows = mode == 1 ? SYMBOLS[page] : set;
+                  int first = mode == 1 ? 0 : 1;
+                  for (int i = first; i < rows.length; i++) {
+                      LinearLayout r = row(rowH());
+                      boolean last = i == rows.length - 1;
+                      if (last) key(r, mode == 1 ? (page + 1) + "/2" : shift == 2 ? "⇪" : "⇧", 1.5f, shift > 0 && mode == 0 ? 2 : 1, () -> {
+                          if (mode == 1) page = 1 - page;
+                          else {
+                              long now = SystemClock.uptimeMillis();
+                              shift = shift == 0 ? 1 : shift == 1 && now - lastShift < 400 ? 2 : 0;
+                              lastShift = now;
+                          }
+                          render();
+                      });
+                      List<String> list = chars(rows[i]);
+                      for (int j = 0; j < list.size(); j++) {
+                          String s = shift > 0 && mode == 0 ? list.get(j).toUpperCase() : list.get(j);
+                          String hint = mode == 0 && lang == 0 ? String.valueOf(HINTS[i - 1].charAt(j)) : null;
+                          CharSequence label = styled(s);
+                          if (hint != null) {
+                              SpannableString sp = new SpannableString(hint + "\n" + label);
+                              sp.setSpan(new RelativeSizeSpan(0.5f), 0, 1, 0);
+                              label = sp;
+                          }
+                          TextView t = key(r, label, 1, 0, () -> {
+                              type(styled(s));
+                              if (shift == 1) { shift = 0; render(); }
+                          });
+                          t.setTextSize(20);
+                          if (hint != null) t.setOnLongClickListener(v -> { type(hint); return true; });
+                      }
+                      if (last) deleteKey(r);
                   }
               }
 
-              private void renderEmoji() {
-                  if (emoji == null) {
-                      emoji = new ArrayList<>();
-                      Paint p = new Paint();
-                      int[][] ranges = {{0x1F600, 0x1F64F}, {0x1F900, 0x1F9FF}, {0x1FA70, 0x1FAFF},
-                              {0x1F300, 0x1F5FF}, {0x1F680, 0x1F6FF}, {0x2600, 0x27BF}};
-                      for (int[] range : ranges)
-                          for (int c = range[0]; c <= range[1]; c++) {
-                              String s = new String(Character.toChars(c));
-                              if (p.hasGlyph(s)) emoji.add(c < 0x1F000 ? s + "\uFE0F" : s);
-                          }
-                      for (String cc : Locale.getISOCountries()) {
-                          String f = new String(Character.toChars(0x1F1E6 + cc.charAt(0) - 'A'))
-                                  + new String(Character.toChars(0x1F1E6 + cc.charAt(1) - 'A'));
-                          if (p.hasGlyph(f)) emoji.add(f);
+              private void panel() {
+                  int h = rowH() * 4;
+                  List<String> items = new ArrayList<>();
+                  if (mode == 2) {
+                      LinearLayout tabs = row(rowH() * 4 / 5);
+                      for (int i = 0; i < TABS.length; i++) {
+                          int n = i;
+                          key(tabs, TABS[i], 1, tab == i ? 2 : 3, () -> { tab = n; render(); });
                       }
+                      Paint p = new Paint();
+                      if (tab == 0) {
+                          for (String s : prefs.getString("recent", "").split(" ")) if (!s.isEmpty()) items.add(s);
+                      } else if (tab == 8) {
+                          for (String cc : Locale.getISOCountries()) {
+                              String f = new String(Character.toChars(0x1F1E6 + cc.charAt(0) - 'A'))
+                                      + new String(Character.toChars(0x1F1E6 + cc.charAt(1) - 'A'));
+                              if (p.hasGlyph(f)) items.add(f);
+                          }
+                      } else {
+                          for (int[] range : CATS[tab - 1])
+                              for (int x = range[0]; x <= range[1]; x++) {
+                                  String s = new String(Character.toChars(x));
+                                  if (p.hasGlyph(s)) items.add(s);
+                              }
+                      }
+                      grid(items, 8, 27, h, (s, i) -> {
+                          type(s);
+                          List<String> rec = new ArrayList<>(Arrays.asList(prefs.getString("recent", "").split(" ")));
+                          rec.remove(s);
+                          rec.add(0, s);
+                          prefs.edit().putString("recent", String.join(" ", rec.subList(0, Math.min(32, rec.size())))).apply();
+                      });
+                      return;
                   }
+                  h += rowH() * 4 / 5;
+                  if (mode == 3) grid(Arrays.asList(KAOMOJI), 2, 16, h, (s, i) -> type(s));
+                  else if (mode == 4) {
+                      for (int i = 0; i < FONTS.length; i++) {
+                          font = i;
+                          items.add((i == 0 ? "Abc" : styled("A") + styled("b") + styled("c")) + "  " + FONTS[i]);
+                      }
+                      font = prefs.getInt("font", 0);
+                      grid(items, 2, 17, h, (s, i) -> {
+                          font = i;
+                          prefs.edit().putInt("font", i).apply();
+                          open(4);
+                      });
+                  } else if (mode == 5) {
+                      if (clips.isEmpty()) items.add("Belum ada teks yang disalin");
+                      else items.addAll(clips);
+                      grid(items, 1, 15, h, (s, i) -> { if (!clips.isEmpty()) type(s); });
+                  } else {
+                      for (String[] t : THEMES) items.add("● " + t[0]);
+                      items.add("● Warnaku");
+                      grid(items, 2, 17, h, (s, i) -> { prefs.edit().putInt("theme", i).apply(); render(); });
+                  }
+              }
+
+              interface Pick { void pick(String s, int i); }
+              private void grid(List<String> items, int cols, int size, int height, Pick pick) {
                   GridView g = new GridView(this);
-                  g.setNumColumns(8);
-                  g.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, emoji) {
+                  g.setNumColumns(cols);
+                  g.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, items) {
                       @Override public View getView(int pos, View old, ViewGroup parent) {
                           TextView t = old != null ? (TextView) old : new TextView(getContext());
                           t.setText(getItem(pos));
-                          t.setTextSize(26);
-                          t.setTextColor(color("text", "#FFFFFF"));
+                          t.setTextSize(size);
+                          t.setTextColor(c[5]);
                           t.setGravity(Gravity.CENTER);
-                          t.setPadding(0, dp(6), 0, dp(6));
+                          t.setMaxLines(2);
+                          t.setPadding(dp(4), dp(8), dp(4), dp(8));
                           return t;
                       }
                   });
-                  g.setOnItemClickListener((a, v, pos, id) -> type(emoji.get(pos)));
-                  root.addView(g, new LinearLayout.LayoutParams(-1, dp(prefs.getInt("height", 46) * 4)));
+                  g.setOnItemClickListener((a, v, pos, id) -> { feedback(v); pick.pick(items.get(pos), pos); });
+                  root.addView(g, new LinearLayout.LayoutParams(-1, height));
               }
           }
           EOF
@@ -275,6 +447,7 @@ jobs:
           import android.app.Activity;
           import android.content.*;
           import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
           import android.os.Bundle;
           import android.provider.Settings;
           import android.view.inputmethod.InputMethodManager;
@@ -291,8 +464,9 @@ jobs:
                   prefs = getSharedPreferences("kb", MODE_PRIVATE);
                   box = new LinearLayout(this);
                   box.setOrientation(LinearLayout.VERTICAL);
-                  box.setPadding(40, 40, 40, 40);
+                  box.setPadding(48, 32, 48, 48);
                   ScrollView scroll = new ScrollView(this);
+                  scroll.setBackgroundColor(Color.parseColor("#141726"));
                   scroll.addView(box);
                   setContentView(scroll);
 
@@ -300,18 +474,13 @@ jobs:
                   button("2. Pilih KeyboardKu", () ->
                           ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker());
                   field("Coba ketik di sini", "");
-
-                  label("Tema siap pakai");
-                  preset("Gelap", "#1E2129", "#3A3F4B", "#FFFFFF");
-                  preset("Terang", "#DDE1E7", "#FFFFFF", "#111111");
-                  preset("Laut", "#0B3954", "#087E8B", "#FFFFFF");
-                  preset("Pink", "#FFD6E7", "#FF5C9A", "#FFFFFF");
-
-                  bg = field("Warna latar (#RRGGBB)", prefs.getString("bg", "#1E2129"));
-                  key = field("Warna tombol", prefs.getString("key", "#3A3F4B"));
-                  text = field("Warna huruf", prefs.getString("text", "#FFFFFF"));
-                  height = field("Tinggi tombol (35-70)", "" + prefs.getInt("height", 46));
-                  radius = field("Lengkung sudut (0-30)", "" + prefs.getInt("radius", 8));
+                  toggle("Getar saat mengetik", "vibrate", true);
+                  toggle("Suara tombol", "sound", false);
+                  bg = field("Warnaku: latar (#RRGGBB)", prefs.getString("bg", "#141726"));
+                  key = field("Warnaku: tombol", prefs.getString("key", "#353B61"));
+                  text = field("Warnaku: huruf", prefs.getString("text", "#FFFFFF"));
+                  height = field("Tinggi tombol (40-65)", "" + prefs.getInt("height", 50));
+                  radius = field("Lengkung sudut (0-30)", "" + prefs.getInt("radius", 10));
                   custom = field("Bahasa buatan sendiri (satu baris huruf per baris)", prefs.getString("custom", ""));
                   button("Simpan", this::save);
                   button("Pakai foto sebagai latar", () -> startActivityForResult(
@@ -321,47 +490,54 @@ jobs:
                       toast("Foto dihapus");
                   });
               }
-
-              private void label(String s) {
-                  TextView t = new TextView(this);
-                  t.setText(s);
-                  box.addView(t);
-              }
               private EditText field(String name, String value) {
-                  label(name);
+                  TextView t = new TextView(this);
+                  t.setText(name);
+                  t.setPadding(0, 24, 0, 0);
+                  box.addView(t);
                   EditText e = new EditText(this);
                   e.setText(value);
                   box.addView(e);
                   return e;
               }
+              private void toggle(String name, String pref, boolean def) {
+                  Switch s = new Switch(this);
+                  s.setText(name);
+                  s.setPadding(0, 32, 0, 0);
+                  s.setChecked(prefs.getBoolean(pref, def));
+                  s.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean(pref, on).apply());
+                  box.addView(s);
+              }
               private void button(String name, Runnable action) {
                   Button b = new Button(this);
                   b.setText(name);
+                  b.setAllCaps(false);
+                  b.setTextColor(Color.WHITE);
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(Color.parseColor("#7C6CFF"));
+                  d.setCornerRadius(40);
+                  b.setBackground(d);
                   b.setOnClickListener(v -> action.run());
-                  box.addView(b);
-              }
-              private void preset(String name, String b, String k, String t) {
-                  button(name, () -> {
-                      bg.setText(b);
-                      key.setText(k);
-                      text.setText(t);
-                      save();
-                  });
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+                  p.setMargins(0, 24, 0, 0);
+                  box.addView(b, p);
               }
               private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+              private String value(EditText e) { return e.getText().toString().trim(); }
               private void save() {
                   try {
-                      for (EditText e : new EditText[]{bg, key, text}) Color.parseColor(e.getText().toString().trim());
-                      int h = Math.max(35, Math.min(70, Integer.parseInt(height.getText().toString().trim())));
-                      int r = Math.max(0, Math.min(30, Integer.parseInt(radius.getText().toString().trim())));
-                      prefs.edit()
-                              .putString("bg", bg.getText().toString().trim())
-                              .putString("key", key.getText().toString().trim())
-                              .putString("text", text.getText().toString().trim())
-                              .putInt("height", h).putInt("radius", r)
-                              .putString("custom", custom.getText().toString())
+                      for (EditText e : new EditText[]{bg, key, text}) Color.parseColor(value(e));
+                      SharedPreferences.Editor ed = prefs.edit();
+                      boolean changed = !value(bg).equals(prefs.getString("bg", "#141726"))
+                              || !value(key).equals(prefs.getString("key", "#353B61"))
+                              || !value(text).equals(prefs.getString("text", "#FFFFFF"));
+                      if (changed) ed.putInt("theme", KeyboardService.THEMES.length);
+                      ed.putString("bg", value(bg)).putString("key", value(key)).putString("text", value(text))
+                              .putInt("height", Math.max(40, Math.min(65, Integer.parseInt(value(height)))))
+                              .putInt("radius", Math.max(0, Math.min(30, Integer.parseInt(value(radius)))))
+                              .putString("custom", value(custom))
                               .apply();
-                      toast("Tersimpan. Tutup lalu buka lagi keyboardnya.");
+                      toast("Tersimpan");
                   } catch (IllegalArgumentException e) {
                       toast("Cek lagi format warna dan angkanya");
                   }
