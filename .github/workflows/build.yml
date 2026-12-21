@@ -1,0 +1,394 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tulis proyek
+        run: |
+          J=app/src/main/java/com/keyboardku
+          mkdir -p $J app/src/main/res/xml
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.keyboardku'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.keyboardku'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="KeyboardKu" android:theme="@android:style/Theme.DeviceDefault">
+              <activity android:name=".SettingsActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".KeyboardService" android:exported="true"
+                  android:permission="android.permission.BIND_INPUT_METHOD">
+                <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
+                <meta-data android:name="android.view.im" android:resource="@xml/method"/>
+              </service>
+            </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/xml/method.xml <<'EOF'
+          <input-method xmlns:android="http://schemas.android.com/apk/res/android"
+              android:settingsActivity="com.keyboardku.SettingsActivity"/>
+          EOF
+
+          cat > $J/KeyboardService.java <<'EOF'
+          package com.keyboardku;
+
+          import android.content.*;
+          import android.graphics.*;
+          import android.graphics.drawable.*;
+          import android.inputmethodservice.InputMethodService;
+          import android.os.*;
+          import android.view.*;
+          import android.view.inputmethod.*;
+          import android.widget.*;
+          import java.io.File;
+          import java.util.*;
+
+          public class KeyboardService extends InputMethodService {
+              static final String[][] LANGS = {
+                  {"Indonesia / English", "qwertyuiop", "asdfghjkl", "zxcvbnm"},
+                  {"Latin beraksen", "àáâãäåèéêë", "ìíîïòóôõöø", "ùúûüñçßœ"},
+                  {"Русский", "йцукенгшщзхъ", "фывапролджэ", "ячсмитьбюё"},
+                  {"العربية", "ضصثقفغعهخحجد", "شسيبلاتنمكط", "ئءؤرىةوزظذأإ"},
+                  {"Ελληνικά", "ςερτυθιοπ", "ασδφγηξκλ", "ζχψωβνμ"},
+                  {"עברית", "קראטוןםפ", "שדגכעיחלךף", "זסבהנמצתץ"},
+                  {"हिन्दी", "अआइईउऊएऐओऔ", "ािीुूृेैोौ्ं", "कखगघचछजझटठ", "डढणतथदधनपफ", "बभमयरलवशषसह"},
+                  {"ไทย", "กขคฆงจฉชซญ", "ฎฏฐดตถทธนบ", "ปผฝพฟภมยรล", "วศษสหฬอฮ", "ะัาำิีึืุู", "เแโใไ่้๊๋์"},
+                  {"ひらがな", "あいうえおかきくけこ", "さしすせそたちつてと", "なにぬねのはひふへほ", "まみむめもやゆよわを", "がぎぐげござじずぜぞ", "だぢづでどばびぶべぼ", "らりるれろんっゃゅょ"}
+              };
+              static final String[][] SYMBOLS = {
+                  {"@#$_&-+()/", "*\"':;!?%=,", "~`|^{}\\[]"},
+                  {"£¥€¢₩₹°©®™", "•√π÷×¶∆§∞", "<>«»←↑↓→≠≈"}
+              };
+              private LinearLayout root;
+              private int lang, mode, page;
+              private boolean shift;
+              private List<String> emoji;
+              private SharedPreferences prefs;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private final Runnable repeat = new Runnable() {
+                  public void run() {
+                      sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                      handler.postDelayed(this, 60);
+                  }
+              };
+
+              @Override public View onCreateInputView() {
+                  prefs = getSharedPreferences("kb", MODE_PRIVATE);
+                  root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  render();
+                  return root;
+              }
+              @Override public void onStartInputView(EditorInfo info, boolean restarting) {
+                  super.onStartInputView(info, restarting);
+                  mode = 0;
+                  render();
+              }
+              @Override public void onFinishInputView(boolean done) {
+                  handler.removeCallbacks(repeat);
+                  super.onFinishInputView(done);
+              }
+
+              private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+              private int color(String k, String def) {
+                  try { return Color.parseColor(prefs.getString(k, def)); }
+                  catch (Exception e) { return Color.parseColor(def); }
+              }
+              private List<String[]> languages() {
+                  List<String[]> all = new ArrayList<>(Arrays.asList(LANGS));
+                  String custom = prefs.getString("custom", "").trim();
+                  if (!custom.isEmpty()) all.add(("Buatanku\n" + custom).split("\n"));
+                  return all;
+              }
+              private static List<String> chars(String s) {
+                  List<String> out = new ArrayList<>();
+                  s.codePoints().forEach(c -> out.add(new String(Character.toChars(c))));
+                  return out;
+              }
+
+              private LinearLayout row() {
+                  LinearLayout r = new LinearLayout(this);
+                  root.addView(r, new LinearLayout.LayoutParams(-1, dp(prefs.getInt("height", 46))));
+                  return r;
+              }
+              private TextView key(LinearLayout r, String label, float weight, View.OnClickListener click) {
+                  TextView t = new TextView(this);
+                  t.setText(label);
+                  t.setGravity(Gravity.CENTER);
+                  t.setTextSize(label.length() > 4 ? 13 : 20);
+                  t.setTextColor(color("text", "#FFFFFF"));
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(color("key", "#3A3F4B"));
+                  d.setCornerRadius(dp(prefs.getInt("radius", 8)));
+                  t.setBackground(d);
+                  t.setOnClickListener(v -> {
+                      v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                      click.onClick(v);
+                  });
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, weight);
+                  p.setMargins(dp(2), dp(3), dp(2), dp(3));
+                  r.addView(t, p);
+                  return t;
+              }
+              private void type(String s) {
+                  InputConnection c = getCurrentInputConnection();
+                  if (c != null) c.commitText(s, 1);
+              }
+              private void deleteKey(LinearLayout r) {
+                  key(r, "⌫", 1.5f, v -> {}).setOnTouchListener((v, e) -> {
+                      if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                          sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+                          handler.postDelayed(repeat, 350);
+                      } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                          handler.removeCallbacks(repeat);
+                      }
+                      return true;
+                  });
+              }
+              private void enter() {
+                  EditorInfo i = getCurrentInputEditorInfo();
+                  int action = i.imeOptions & EditorInfo.IME_MASK_ACTION;
+                  if (action != EditorInfo.IME_ACTION_NONE && (i.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0)
+                      getCurrentInputConnection().performEditorAction(action);
+                  else sendKeyChar('\n');
+              }
+
+              private void render() {
+                  handler.removeCallbacks(repeat);
+                  root.removeAllViews();
+                  root.setPadding(dp(3), dp(4), dp(3), dp(6));
+                  File photo = new File(getFilesDir(), "bg");
+                  BitmapFactory.Options o = new BitmapFactory.Options();
+                  o.inSampleSize = 2;
+                  Bitmap b = photo.exists() ? BitmapFactory.decodeFile(photo.getPath(), o) : null;
+                  if (b != null) root.setBackground(new BitmapDrawable(getResources(), b));
+                  else root.setBackgroundColor(color("bg", "#1E2129"));
+
+                  List<String[]> all = languages();
+                  lang %= all.size();
+                  if (mode == 2) renderEmoji();
+                  else {
+                      LinearLayout nums = row();
+                      for (String n : chars("1234567890")) key(nums, n, 1, v -> type(n));
+                      String[] rows = mode == 1 ? SYMBOLS[page] : all.get(lang);
+                      int first = mode == 1 ? 0 : 1;
+                      for (int i = first; i < rows.length; i++) {
+                          LinearLayout r = row();
+                          boolean last = i == rows.length - 1;
+                          if (last) key(r, mode == 1 ? (page + 1) + "/2" : shift ? "⬆" : "⇧", 1.5f, v -> {
+                              if (mode == 1) page = 1 - page; else shift = !shift;
+                              render();
+                          });
+                          for (String c : chars(rows[i])) {
+                              String s = shift && mode == 0 ? c.toUpperCase() : c;
+                              key(r, s, 1, v -> {
+                                  type(s);
+                                  if (shift) { shift = false; render(); }
+                              });
+                          }
+                          if (last) deleteKey(r);
+                      }
+                  }
+                  LinearLayout r = row();
+                  key(r, mode == 0 ? "?123" : "ABC", 1.5f, v -> { mode = mode == 0 ? 1 : 0; render(); });
+                  key(r, "🌐", 1, v -> { lang++; mode = 0; shift = false; render(); })
+                      .setOnLongClickListener(v -> {
+                          ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
+                          return true;
+                      });
+                  key(r, "😀", 1, v -> { mode = 2; render(); });
+                  key(r, all.get(lang)[0], 4, v -> type(" "));
+                  if (mode == 2) deleteKey(r);
+                  else {
+                      key(r, ".", 1, v -> type("."));
+                      key(r, "⏎", 1.5f, v -> enter());
+                  }
+              }
+
+              private void renderEmoji() {
+                  if (emoji == null) {
+                      emoji = new ArrayList<>();
+                      Paint p = new Paint();
+                      int[][] ranges = {{0x1F600, 0x1F64F}, {0x1F900, 0x1F9FF}, {0x1FA70, 0x1FAFF},
+                              {0x1F300, 0x1F5FF}, {0x1F680, 0x1F6FF}, {0x2600, 0x27BF}};
+                      for (int[] range : ranges)
+                          for (int c = range[0]; c <= range[1]; c++) {
+                              String s = new String(Character.toChars(c));
+                              if (p.hasGlyph(s)) emoji.add(c < 0x1F000 ? s + "\uFE0F" : s);
+                          }
+                      for (String cc : Locale.getISOCountries()) {
+                          String f = new String(Character.toChars(0x1F1E6 + cc.charAt(0) - 'A'))
+                                  + new String(Character.toChars(0x1F1E6 + cc.charAt(1) - 'A'));
+                          if (p.hasGlyph(f)) emoji.add(f);
+                      }
+                  }
+                  GridView g = new GridView(this);
+                  g.setNumColumns(8);
+                  g.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, emoji) {
+                      @Override public View getView(int pos, View old, ViewGroup parent) {
+                          TextView t = old != null ? (TextView) old : new TextView(getContext());
+                          t.setText(getItem(pos));
+                          t.setTextSize(26);
+                          t.setTextColor(color("text", "#FFFFFF"));
+                          t.setGravity(Gravity.CENTER);
+                          t.setPadding(0, dp(6), 0, dp(6));
+                          return t;
+                      }
+                  });
+                  g.setOnItemClickListener((a, v, pos, id) -> type(emoji.get(pos)));
+                  root.addView(g, new LinearLayout.LayoutParams(-1, dp(prefs.getInt("height", 46) * 4)));
+              }
+          }
+          EOF
+
+          cat > $J/SettingsActivity.java <<'EOF'
+          package com.keyboardku;
+
+          import android.app.Activity;
+          import android.content.*;
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.view.inputmethod.InputMethodManager;
+          import android.widget.*;
+          import java.io.*;
+
+          public class SettingsActivity extends Activity {
+              private LinearLayout box;
+              private SharedPreferences prefs;
+              private EditText bg, key, text, height, radius, custom;
+
+              @Override protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  prefs = getSharedPreferences("kb", MODE_PRIVATE);
+                  box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(40, 40, 40, 40);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(box);
+                  setContentView(scroll);
+
+                  button("1. Aktifkan KeyboardKu", () -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
+                  button("2. Pilih KeyboardKu", () ->
+                          ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker());
+                  field("Coba ketik di sini", "");
+
+                  label("Tema siap pakai");
+                  preset("Gelap", "#1E2129", "#3A3F4B", "#FFFFFF");
+                  preset("Terang", "#DDE1E7", "#FFFFFF", "#111111");
+                  preset("Laut", "#0B3954", "#087E8B", "#FFFFFF");
+                  preset("Pink", "#FFD6E7", "#FF5C9A", "#FFFFFF");
+
+                  bg = field("Warna latar (#RRGGBB)", prefs.getString("bg", "#1E2129"));
+                  key = field("Warna tombol", prefs.getString("key", "#3A3F4B"));
+                  text = field("Warna huruf", prefs.getString("text", "#FFFFFF"));
+                  height = field("Tinggi tombol (35-70)", "" + prefs.getInt("height", 46));
+                  radius = field("Lengkung sudut (0-30)", "" + prefs.getInt("radius", 8));
+                  custom = field("Bahasa buatan sendiri (satu baris huruf per baris)", prefs.getString("custom", ""));
+                  button("Simpan", this::save);
+                  button("Pakai foto sebagai latar", () -> startActivityForResult(
+                          new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 1));
+                  button("Hapus foto latar", () -> {
+                      new File(getFilesDir(), "bg").delete();
+                      toast("Foto dihapus");
+                  });
+              }
+
+              private void label(String s) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  box.addView(t);
+              }
+              private EditText field(String name, String value) {
+                  label(name);
+                  EditText e = new EditText(this);
+                  e.setText(value);
+                  box.addView(e);
+                  return e;
+              }
+              private void button(String name, Runnable action) {
+                  Button b = new Button(this);
+                  b.setText(name);
+                  b.setOnClickListener(v -> action.run());
+                  box.addView(b);
+              }
+              private void preset(String name, String b, String k, String t) {
+                  button(name, () -> {
+                      bg.setText(b);
+                      key.setText(k);
+                      text.setText(t);
+                      save();
+                  });
+              }
+              private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+              private void save() {
+                  try {
+                      for (EditText e : new EditText[]{bg, key, text}) Color.parseColor(e.getText().toString().trim());
+                      int h = Math.max(35, Math.min(70, Integer.parseInt(height.getText().toString().trim())));
+                      int r = Math.max(0, Math.min(30, Integer.parseInt(radius.getText().toString().trim())));
+                      prefs.edit()
+                              .putString("bg", bg.getText().toString().trim())
+                              .putString("key", key.getText().toString().trim())
+                              .putString("text", text.getText().toString().trim())
+                              .putInt("height", h).putInt("radius", r)
+                              .putString("custom", custom.getText().toString())
+                              .apply();
+                      toast("Tersimpan. Tutup lalu buka lagi keyboardnya.");
+                  } catch (IllegalArgumentException e) {
+                      toast("Cek lagi format warna dan angkanya");
+                  }
+              }
+              @Override protected void onActivityResult(int req, int result, Intent data) {
+                  if (req != 1 || result != RESULT_OK || data == null) return;
+                  try (InputStream in = getContentResolver().openInputStream(data.getData());
+                       OutputStream out = new FileOutputStream(new File(getFilesDir(), "bg"))) {
+                      byte[] buf = new byte[8192];
+                      for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                      toast("Foto latar terpasang");
+                  } catch (IOException e) {
+                      toast("Foto gagal dibuka");
+                  }
+              }
+          }
+          EOF
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v6
+        with:
+          name: KeyboardKu-APK
+          path: app/build/outputs/apk/debug/*.apk
